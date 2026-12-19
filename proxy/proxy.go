@@ -2,11 +2,14 @@ package proxy
 
 import (
 	"context"
+	"github.com/p4gefau1t/trojan-go/statistic"
 	"io"
 	"math/rand"
 	"net"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/p4gefau1t/trojan-go/common"
 	"github.com/p4gefau1t/trojan-go/config"
@@ -22,32 +25,64 @@ const (
 
 // Proxy relay connections and packets
 type Proxy struct {
+	// lifecycle 保护启动与关闭之间的等待计数登记。
+	lifecycle sync.Mutex
+	// closed 阻止关闭后再次启动。
+	closed bool
+	// closeOnce 确保底层资源只关闭一次。
+	closeOnce sync.Once
+	// relays 等待收发与计数回调完成。
+	relays  sync.WaitGroup
 	sources []tunnel.Server
 	sink    tunnel.Client
 	ctx     context.Context
 	cancel  context.CancelFunc
 }
 
+// Run 登记接收循环之后才允许关闭方等待。
 func (p *Proxy) Run() error {
+	p.lifecycle.Lock()
+	if p.closed {
+		p.lifecycle.Unlock()
+		return nil
+	}
 	p.relayConnLoop()
 	p.relayPacketLoop()
+	p.lifecycle.Unlock()
 	<-p.ctx.Done()
 	return nil
 }
 
+// Close 先停止连接收发，再提交认证器中尚未落库的流量。
 func (p *Proxy) Close() error {
-	p.cancel()
-	p.sink.Close()
-	for _, source := range p.sources {
-		source.Close()
-	}
+	p.closeOnce.Do(func() {
+		p.lifecycle.Lock()
+		p.closed = true
+		p.cancel()
+		p.lifecycle.Unlock()
+		p.sink.Close()
+		for _, source := range p.sources {
+			source.Close()
+		}
+		done := make(chan struct{})
+		go func() { p.relays.Wait(); close(done) }()
+		select {
+		case <-done:
+			p.closeAuthenticators()
+		case <-time.After(5 * time.Second):
+			// 异常底层连接未及时退出时，等其停止后再关闭数据库，保留尾部计数。
+			go func() { <-done; p.closeAuthenticators() }()
+		}
+	})
 	return nil
 }
 
 // relayConnLoop 将入站连接转发到出站，并在需要时传递内部认证身份。
 func (p *Proxy) relayConnLoop() {
 	for _, source := range p.sources {
+		p.relays.Add(1)
 		go func(source tunnel.Server) {
+			defer p.relays.Done()
 			for {
 				inbound, err := source.AcceptConn(nil)
 				if err != nil {
@@ -60,7 +95,9 @@ func (p *Proxy) relayConnLoop() {
 					log.Error(common.NewError("failed to accept connection").Base(err))
 					continue
 				}
+				p.relays.Add(1)
 				go func(inbound tunnel.Conn) {
+					defer p.relays.Done()
 					defer inbound.Close()
 					// 支持用户路由的出站接收完整元信息，其余出站保持原有调用方式。
 					var outbound tunnel.Conn
@@ -76,7 +113,9 @@ func (p *Proxy) relayConnLoop() {
 					}
 					defer outbound.Close()
 					errChan := make(chan error, 2)
+					p.relays.Add(2)
 					copyConn := func(a, b net.Conn) {
+						defer p.relays.Done()
 						_, err := io.Copy(a, b)
 						errChan <- err
 					}
@@ -100,7 +139,9 @@ func (p *Proxy) relayConnLoop() {
 
 func (p *Proxy) relayPacketLoop() {
 	for _, source := range p.sources {
+		p.relays.Add(1)
 		go func(source tunnel.Server) {
+			defer p.relays.Done()
 			for {
 				inbound, err := source.AcceptPacket(nil)
 				if err != nil {
@@ -113,7 +154,9 @@ func (p *Proxy) relayPacketLoop() {
 					log.Error(common.NewError("failed to accept packet").Base(err))
 					continue
 				}
+				p.relays.Add(1)
 				go func(inbound tunnel.PacketConn) {
+					defer p.relays.Done()
 					defer inbound.Close()
 					outbound, err := p.sink.DialPacket(nil)
 					if err != nil {
@@ -122,7 +165,9 @@ func (p *Proxy) relayPacketLoop() {
 					}
 					defer outbound.Close()
 					errChan := make(chan error, 2)
+					p.relays.Add(2)
 					copyPacket := func(a, b tunnel.PacketConn) {
+						defer p.relays.Done()
 						for {
 							buf := make([]byte, MaxPacketSize)
 							n, metadata, err := a.ReadWithMetadata(buf)
@@ -215,4 +260,15 @@ func (p *Proxy) StartRoutingControl(path string, isJSON bool) (io.Closer, error)
 		return nil, nil
 	}
 	return control.StartRoutingControl(path, isJSON)
+}
+
+// closeAuthenticators 根据代理实例身份释放资源，避免并行关闭时提前关闭另一个代理的数据库。
+func (p *Proxy) closeAuthenticators() {
+	id := p.ctx.Value(Name + "_ID")
+	statistic.CloseAuthenticators(func(ctx context.Context) bool {
+		if id == nil {
+			return ctx == p.ctx
+		}
+		return ctx.Value(Name+"_ID") == id
+	})
 }

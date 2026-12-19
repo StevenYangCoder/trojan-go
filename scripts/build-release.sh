@@ -20,6 +20,7 @@ for arch in amd64 arm64; do
     cp docs/content/advance/user-routing.md "$stage/USER_ROUTING.md"
     cp docs/versioning.md "$stage/VERSIONING.md"
     cp CHANGELOG.md "$stage/CHANGELOG.md"
+    cp docs/traffic-statistics.md "$stage/TRAFFIC_STATISTICS.md"
     cp example/server-user-routing.yaml "$stage/server-user-routing.yaml"
     python3 - "$stage" "$output/trojan-go-$package.zip" <<'PY'
 import pathlib,sys,zipfile
@@ -30,6 +31,7 @@ PY
     if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 && "$arch" == amd64 ]]; then
         [[ "$("$stage/trojan-go" -user-routing-capabilities)" == '{"user_routing":1}' ]]
         [[ "$("$stage/trojan-go" -user-routing-outbound-capabilities)" == '{"user_routing_outbounds":1}' ]]
+        [[ "$("$stage/trojan-go" -traffic-statistics-capabilities)" == '{"traffic_statistics":1}' ]]
         "$stage/trojan-go" -version
     fi
 done
@@ -45,7 +47,7 @@ cat > "$output/RELEASE_NOTES.md" <<NOTES
 构建时间（UTC）：$build_date
 源码提交：$commit
 
-首个正式版。完整版本说明见 CHANGELOG.md；源代码基于 main 分支发布。
+完整更新内容见 CHANGELOG.md。本版正式发布 1 分钟流量采集、小时和天预归档、保存期清理及优雅停机最终刷新。
 
 - Linux AMD64：trojan-go-linux-amd64.zip
 - Linux ARM64：trojan-go-linux-armv8.zip

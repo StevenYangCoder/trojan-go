@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io/ioutil"
 	"os"
+	"os/signal"
 	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/p4gefau1t/trojan-go/common"
 	"github.com/p4gefau1t/trojan-go/constant"
@@ -87,10 +89,11 @@ func (o *Option) Handle() error {
 		if closer != nil {
 			defer closer.Close()
 		}
-		err = proxy.Run()
+		err = runUntilStopped(proxy)
 		if err != nil {
 			log.Fatal(err)
 		}
+		return nil
 	}
 
 	log.Fatal("no valid config")
@@ -144,7 +147,7 @@ func (o *StdinOption) Handle() error {
 	if err != nil {
 		log.Fatal(err)
 	}
-	err = proxy.Run()
+	err = runUntilStopped(proxy)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -164,4 +167,23 @@ func (o *StdinOption) isFormatJson() (isJson bool, e error) {
 		return false, common.NewError("reading from stdin is disabled")
 	}
 	return strings.ToLower(*o.format) == "json", nil
+}
+
+// runUntilStopped 为文件和标准输入启动统一处理 SIGTERM，完成最终统计刷新。
+func runUntilStopped(proxy *Proxy) error {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	stopped := make(chan struct{})
+	go func() {
+		select {
+		case <-signals:
+			proxy.Close()
+		case <-stopped:
+		}
+	}()
+	err := proxy.Run()
+	proxy.Close()
+	close(stopped)
+	signal.Stop(signals)
+	return err
 }
