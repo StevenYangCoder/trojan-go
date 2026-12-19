@@ -7,12 +7,21 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      prerelease: ${{ steps.policy.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check release source and version
+        id: policy
+        run: python3 scripts/check-release-policy.py "$GITHUB_REF_NAME" --fetch
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.3'
           cache: true
+      - name: Verify release policy
+        run: python3 -m unittest discover -s tests -p test_release_policy.py -v
       - name: Verify user routing
         run: go test ./internal/proxydial ./tunnel/userrouter ./tunnel/freedom ./tunnel/trojan ./tunnel/simplesocks ./proxy/...
       - name: Build release packages
@@ -33,6 +42,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Recheck release source
+        run: python3 scripts/check-release-policy.py "$GITHUB_REF_NAME" --publish --fetch
       - uses: actions/download-artifact@v4
         with:
           name: core-release
@@ -42,6 +56,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_VERSION: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
+          flags=(--latest)
+          if [[ "$PRERELEASE" == true ]]; then flags=(--prerelease --latest=false); fi
           gh release create "$RELEASE_VERSION" release/*.zip release/SHA256SUMS \
-            --verify-tag --latest --title "$RELEASE_VERSION" --notes-file release/RELEASE_NOTES.md
+            --verify-tag "${flags[@]}" --title "$RELEASE_VERSION" --notes-file release/RELEASE_NOTES.md

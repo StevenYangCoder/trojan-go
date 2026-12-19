@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""校验两个项目统一使用的三段发行版本号。"""
-import re
+"""校验正式三段版本和 dev 预发布版本。"""
 import sys
+from release_version import parse_version
 
-# validate 只接受 v主版本.次版本.修订号，不包含时间戳或其他后缀。
+# validate 返回已验证的原始版本，供构建脚本和既有工具使用。
 def validate(value):
-    if not re.fullmatch(r'v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)', value):
-        raise ValueError('版本必须为 v主版本.次版本.修订号，例如 v0.2.0')
+    parse_version(value)
     return value
 
 if __name__ == '__main__':

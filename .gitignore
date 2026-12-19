@@ -22,3 +22,6 @@ build/
 *.key
 *.dat
 trojan-go
+
+# Python 发布策略工具的本地缓存
+__pycache__/

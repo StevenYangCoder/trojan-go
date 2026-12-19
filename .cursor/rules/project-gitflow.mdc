@@ -1,0 +1,6 @@
+---
+description: 项目 Gitflow 与用户确认门禁
+alwaysApply: true
+---
+
+读取仓库根目录 [AGENTS.md](../../AGENTS.md) 及其引用技能。合入 dev/main、创建或推送发行 Tag、发布版本前，必须先报告具体方案并取得用户本次明确确认。
