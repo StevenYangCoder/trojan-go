@@ -14,7 +14,7 @@ jobs:
           go-version: '1.26.3'
           cache: true
       - name: Verify user routing
-        run: go test ./tunnel/userrouter ./tunnel/freedom ./tunnel/trojan ./tunnel/simplesocks ./proxy/...
+        run: go test ./internal/proxydial ./tunnel/userrouter ./tunnel/freedom ./tunnel/trojan ./tunnel/simplesocks ./proxy/...
       - name: Build release packages
         env:
           RELEASE_VERSION: ${{ github.ref_name }}
@@ -44,4 +44,4 @@ jobs:
           RELEASE_VERSION: ${{ github.ref_name }}
         run: |
           gh release create "$RELEASE_VERSION" release/*.zip release/SHA256SUMS \
-            --verify-tag --prerelease --title "$RELEASE_VERSION" --notes-file release/RELEASE_NOTES.md
+            --verify-tag --latest --title "$RELEASE_VERSION" --notes-file release/RELEASE_NOTES.md

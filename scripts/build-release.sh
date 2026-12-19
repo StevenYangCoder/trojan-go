@@ -19,6 +19,7 @@ for arch in amd64 arm64; do
     cp LICENSE "$stage/LICENSE"
     cp docs/content/advance/user-routing.md "$stage/USER_ROUTING.md"
     cp docs/versioning.md "$stage/VERSIONING.md"
+    cp CHANGELOG.md "$stage/CHANGELOG.md"
     cp example/server-user-routing.yaml "$stage/server-user-routing.yaml"
     python3 - "$stage" "$output/trojan-go-$package.zip" <<'PY'
 import pathlib,sys,zipfile
@@ -43,6 +44,8 @@ cat > "$output/RELEASE_NOTES.md" <<NOTES
 版本：$version
 构建时间（UTC）：$build_date
 源码提交：$commit
+
+首个正式版。完整版本说明见 CHANGELOG.md；源代码基于 main 分支发布。
 
 - Linux AMD64：trojan-go-linux-amd64.zip
 - Linux ARM64：trojan-go-linux-armv8.zip
