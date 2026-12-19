@@ -62,6 +62,7 @@ func (o *Option) Handle() error {
 				log.Warn(err)
 				continue
 			}
+			*o.path = file
 			break
 		}
 	default:
@@ -76,6 +77,15 @@ func (o *Option) Handle() error {
 		proxy, err := NewProxyFromConfigData(data, isJSON)
 		if err != nil {
 			log.Fatal(err)
+		}
+		// 服务端路由控制仅使用本机 Unix socket，配置更新无需重启代理。
+		closer, err := proxy.StartRoutingControl(*o.path, isJSON)
+		if err != nil {
+			proxy.Close()
+			return err
+		}
+		if closer != nil {
+			defer closer.Close()
 		}
 		err = proxy.Run()
 		if err != nil {

@@ -205,3 +205,14 @@ func NewProxyFromConfigData(data []byte, isJSON bool) (*Proxy, error) {
 	}
 	return create(ctx)
 }
+
+// StartRoutingControl 为具备用户路由的服务端启动私有控制接口；普通客户端不创建接口。
+func (p *Proxy) StartRoutingControl(path string, isJSON bool) (io.Closer, error) {
+	control, ok := p.sink.(interface {
+		StartRoutingControl(string, bool) (io.Closer, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	return control.StartRoutingControl(path, isJSON)
+}

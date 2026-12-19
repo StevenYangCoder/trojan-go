@@ -3,10 +3,15 @@ package userrouter_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
@@ -14,6 +19,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/p4gefau1t/trojan-go/common"
 	"github.com/p4gefau1t/trojan-go/config"
 	"github.com/p4gefau1t/trojan-go/proxy"
 	_ "github.com/p4gefau1t/trojan-go/proxy/client"
@@ -347,5 +353,116 @@ func TestIdentityNeverSerialized(t *testing.T) {
 	decoded := new(tunnel.Metadata)
 	if err := decoded.ReadFrom(&identified); err != nil || decoded.UserHash != "" {
 		t.Fatalf("wire data contained an authenticated identity: %v", err)
+	}
+}
+
+// TestServerHotReloadEndToEnd 验证普通及 Mux 真实连接：仅当前用户旧连接断开，新规则立即生效，其他用户旧连接正常。
+func TestServerHotReloadEndToEnd(t *testing.T) {
+	for _, mux := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mux=%v", mux), func(t *testing.T) {
+			echoPort := testListener(t, func(connection net.Conn) { io.Copy(connection, connection) })
+			probe, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			port := probe.Addr().(*net.TCPAddr).Port
+			probe.Close()
+			data := fmt.Sprintf(`{"run_type":"server","local_addr":"127.0.0.1","local_port":%d,"remote_addr":"127.0.0.1","remote_port":%d,"disable_http_check":true,"password":["alice-secret","bob-secret"],"transport_plugin":{"enabled":true,"type":"plaintext"},"user_routing":{"alice":{"password":"alice-secret","rules":["MATCH,DIRECT"]},"bob":{"password":"bob-secret","rules":["MATCH,DIRECT"]}}}`, port, echoPort)
+			directory, err := os.MkdirTemp("/tmp", "routing-e2e-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.RemoveAll(directory)
+			path := filepath.Join(directory, "config.json")
+			if err = os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			server, err := proxy.NewProxyFromConfigData([]byte(data), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			control, err := server.StartRoutingControl(path, true)
+			if err != nil {
+				server.Close()
+				t.Fatal(err)
+			}
+			defer control.Close()
+			done := make(chan struct{})
+			go func() { server.Run(); close(done) }()
+			defer func() {
+				server.Close()
+				select {
+				case <-done:
+				case <-time.After(3 * time.Second):
+					t.Error("server failed to stop")
+				}
+			}()
+			alice, bob := testClient(t, port, "alice-secret", mux), testClient(t, port, "bob-secret", mux)
+			address := tunnel.NewAddressFromHostPort("tcp", "127.0.0.1", echoPort)
+			a, err := alice.DialConn(address, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			b, err := bob.DialConn(address, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer b.Close()
+			exchange := func(connection net.Conn) {
+				t.Helper()
+				connection.SetDeadline(time.Now().Add(3 * time.Second))
+				if _, err := connection.Write([]byte("hello")); err != nil {
+					t.Fatal(err)
+				}
+				buffer := make([]byte, 5)
+				if _, err := io.ReadFull(connection, buffer); err != nil || string(buffer) != "hello" {
+					t.Fatal("connection failed", err)
+				}
+			}
+			exchange(a)
+			exchange(b)
+			updated := bytes.Replace([]byte(data), []byte(`"alice":{"password":"alice-secret","rules":["MATCH,DIRECT"]}`), []byte(`"alice":{"password":"alice-secret","rules":["MATCH,REJECT"]}`), 1)
+			if err = os.WriteFile(path, updated, 0600); err != nil {
+				t.Fatal(err)
+			}
+			digest := sha256.Sum256(updated)
+			payload, _ := json.Marshal(map[string]string{"config_sha256": hex.EncodeToString(digest[:]), "user_hash": common.SHA224String("alice-secret")})
+			transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", path+".routing.sock")
+			}}
+			defer transport.CloseIdleConnections()
+			response, err := (&http.Client{Transport: transport}).Post("http://routing/reload", "application/json", bytes.NewReader(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+			if response.StatusCode != 200 {
+				t.Fatalf("reload HTTP %d", response.StatusCode)
+			}
+			a.SetReadDeadline(time.Now().Add(2 * time.Second))
+			buffer := make([]byte, 1)
+			if _, err = a.Read(buffer); err == nil {
+				t.Fatal("当前用户旧连接未立即断开")
+			} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+				t.Fatal("当前用户旧连接仍未关闭")
+			}
+			exchange(b)
+			next, err := alice.DialConn(address, nil)
+			if err == nil {
+				defer next.Close()
+				next.SetDeadline(time.Now().Add(2 * time.Second))
+				next.Write([]byte("reject"))
+				if _, err = next.Read(buffer); err == nil {
+					t.Fatal("当前用户新连接未使用拒绝规则")
+				}
+			}
+			newest, err := bob.DialConn(address, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer newest.Close()
+			exchange(newest)
+		})
 	}
 }

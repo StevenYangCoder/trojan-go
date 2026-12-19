@@ -12,6 +12,8 @@ import (
 type capabilityOption struct {
 	// enabled 由命令行能力查询参数设置。
 	enabled *bool
+	// reload 单独查询热更新能力，保持旧能力响应向后兼容。
+	reload *bool
 }
 
 // Name 返回独立的能力查询处理器名称。
@@ -22,14 +24,18 @@ func (*capabilityOption) Priority() int { return 20 }
 
 // Handle 输出固定版本标记，不涉及用户配置或认证信息。
 func (o *capabilityOption) Handle() error {
-	if !*o.enabled {
+	if !*o.enabled && !*o.reload {
 		return common.NewError("not set")
 	}
-	fmt.Println(`{"user_routing":1}`)
+	if *o.reload {
+		fmt.Println(`{"user_routing_reload":1}`)
+	} else {
+		fmt.Println(`{"user_routing":1}`)
+	}
 	return nil
 }
 
 // init 注册供管理端调用的无副作用能力查询。
 func init() {
-	option.RegisterHandler(&capabilityOption{enabled: flag.Bool("user-routing-capabilities", false, "Display supported user routing config version")})
+	option.RegisterHandler(&capabilityOption{enabled: flag.Bool("user-routing-capabilities", false, "Display supported user routing config version"), reload: flag.Bool("user-routing-reload-capabilities", false, "Display user routing hot reload support")})
 }

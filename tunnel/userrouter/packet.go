@@ -25,6 +25,10 @@ type packetResult struct {
 
 // packetConn 将一个用户的 UDP 会话按目的地址分发到多个出口。
 type packetConn struct {
+	// release 在 UDP 会话结束时释放持有的快照。
+	release func(*packetConn)
+	// bind 将活动 UDP 会话登记到认证用户，用于精确终止该用户的旧会话。
+	bind func(*packetConn, string) error
 	// client 提供只读用户策略。
 	client *Client
 	// ctx 控制所有出口读取协程。
@@ -52,7 +56,10 @@ type packetConn struct {
 }
 
 // newPacketConn 创建尚未建立实际出口的 UDP 会话。
-func newPacketConn(client *Client) *packetConn {
+func newPacketConn(client *Client) *packetConn { return newManagedPacketConn(client, nil, nil) }
+
+// newManagedPacketConn 在启动会话清理协程前绑定租约回调和用户登记函数。
+func newManagedPacketConn(client *Client, release func(*packetConn), bind func(*packetConn, string) error) *packetConn {
 	ctx, cancel := context.WithCancel(client.ctx)
 	p := &packetConn{
 		client: client, ctx: ctx, cancel: cancel,
@@ -60,6 +67,8 @@ func newPacketConn(client *Client) *packetConn {
 		routes:  make(map[string]*outbound),
 		results: make(chan packetResult, 32), deadlineChanged: make(chan struct{}),
 	}
+	p.release = release
+	p.bind = bind
 	go func() {
 		<-ctx.Done()
 		p.Close()
@@ -136,6 +145,12 @@ func (p *packetConn) WriteWithMetadata(payload []byte, metadata *tunnel.Metadata
 	key := fmt.Sprintf("%d/%s", metadata.Address.AddressType, metadata.Address.String())
 	out := p.routes[key]
 	p.mu.Unlock()
+	if p.bind != nil {
+		if err := p.bind(p, metadata.UserHash); err != nil {
+			p.Close()
+			return 0, err
+		}
+	}
 
 	if out == nil {
 		selected, err := p.client.selectOutbound(metadata, "udp")
@@ -283,6 +298,9 @@ func (p *packetConn) Close() error {
 	p.cancel()
 	for _, conn := range conns {
 		conn.Close()
+	}
+	if p.release != nil {
+		p.release(p)
 	}
 	return nil
 }

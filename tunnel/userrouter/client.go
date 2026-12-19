@@ -3,10 +3,12 @@ package userrouter
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/p4gefau1t/trojan-go/common"
 	"github.com/p4gefau1t/trojan-go/config"
@@ -27,6 +29,8 @@ type outbound struct {
 
 // userPolicy 保存单个认证用户的私有规则和出口。
 type userPolicy struct {
+	// signature 用于比较用户策略是否实际发生变化。
+	signature string
 	// rules 按配置顺序匹配。
 	rules []rule
 	// outbounds 仅包含当前用户可以引用的出口。
@@ -39,7 +43,25 @@ type Client struct {
 	ctx context.Context
 	// cancel 关闭本模块创建的会话。
 	cancel context.CancelFunc
-	// users 通过认证哈希索引用户策略，初始化后只读。
+	// rootCtx 是所有配置快照的共同父上下文，替换快照不会关闭它。
+	rootCtx context.Context
+	// rootCancel 仅在整个代理关闭时触发。
+	rootCancel context.CancelFunc
+	// mu 保护活动快照及租约引用计数。
+	mu sync.Mutex
+	// active 指向新会话应使用的不可变快照。
+	active *Client
+	// retired 保存仍有连接引用的旧快照。
+	retired map[*Client]bool
+	// connections 按认证身份记录活动 TCP 出站，更新时只关闭目标用户。
+	connections map[*leasedConn]string
+	// packets 按认证身份记录已绑定用户的 UDP 会话。
+	packets map[*packetConn]string
+	// leases 是当前快照仍被 TCP 或 UDP 会话引用的数量。
+	leases int
+	// closed 防止关闭后创建新会话。
+	closed bool
+	// users 通过认证哈希索引用户策略，快照构造后只读。
 	users map[string]*userPolicy
 	// fallback 保留没有配置策略的认证用户原有行为。
 	fallback *outbound
@@ -47,12 +69,26 @@ type Client struct {
 	owned []tunnel.Client
 }
 
-// NewClient 编译用户规则；未配置用户路由时直接返回原有出站。
+// NewClient 始终安装支持热更新的路由层，包括初始未配置用户的情况。
 func NewClient(ctx context.Context, fallback tunnel.Client) (tunnel.Client, error) {
-	cfg := config.FromContext(ctx, Name).(*Config)
-	if len(cfg.Users) == 0 {
-		return fallback, nil
+	rootCtx, cancel := context.WithCancel(ctx)
+	cfg := config.FromContext(rootCtx, Name).(*Config)
+	current, err := compileClient(rootCtx, cfg, fallback)
+	if err != nil {
+		cancel()
+		return nil, err
 	}
+	current.rootCtx = rootCtx
+	current.rootCancel = cancel
+	current.active = current
+	current.retired = make(map[*Client]bool)
+	current.connections = make(map[*leasedConn]string)
+	current.packets = make(map[*packetConn]string)
+	return current, nil
+}
+
+// compileClient 独立构造不可变快照，校验失败时释放新出口而不影响旧快照。
+func compileClient(ctx context.Context, cfg *Config, fallback tunnel.Client) (*Client, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	c := &Client{
 		ctx: ctx, cancel: cancel,
@@ -121,7 +157,8 @@ func userHash(user UserConfig) (string, error) {
 
 // compilePolicy 创建用户独占出口并验证所有规则引用。
 func (c *Client) compilePolicy(ctx context.Context, user UserConfig, base freedom.Config, direct *outbound) (*userPolicy, error) {
-	policy := &userPolicy{outbounds: map[string]*outbound{"DIRECT": direct}}
+	encoded, _ := json.Marshal(user)
+	policy := &userPolicy{signature: string(encoded), outbounds: map[string]*outbound{"DIRECT": direct}}
 	for _, proxy := range user.Proxies {
 		if proxy.Name == "" || strings.TrimSpace(proxy.Name) != proxy.Name || strings.Contains(proxy.Name, ",") || proxy.Name == "REJECT" {
 			return nil, fmt.Errorf("invalid or reserved proxy name %q", proxy.Name)
@@ -208,23 +245,185 @@ func (c *Client) DialConn(*tunnel.Address, tunnel.Tunnel) (tunnel.Conn, error) {
 
 // DialConnWithMetadata 根据已认证用户和目标建立 TCP 出站。
 func (c *Client) DialConnWithMetadata(metadata *tunnel.Metadata) (tunnel.Conn, error) {
-	out, err := c.selectOutbound(metadata, "tcp")
+	snapshot, err := c.acquire()
 	if err != nil {
 		return nil, err
 	}
-	return out.client.DialConn(metadata.Address, nil)
+	out, err := snapshot.selectOutbound(metadata, "tcp")
+	if err != nil {
+		c.release(snapshot)
+		return nil, err
+	}
+	connection, err := out.client.DialConn(metadata.Address, nil)
+	if err != nil {
+		c.release(snapshot)
+		return nil, err
+	}
+	lease := &leasedConn{Conn: connection}
+	lease.release = func() { c.mu.Lock(); delete(c.connections, lease); c.mu.Unlock(); c.release(snapshot) }
+	c.mu.Lock()
+	invalid := c.closed || !sameUserPolicy(snapshot, c.active, metadata.UserHash)
+	if !invalid {
+		c.connections[lease] = metadata.UserHash
+	}
+	c.mu.Unlock()
+	if invalid {
+		lease.Close()
+		return nil, fmt.Errorf("user routing changed; reconnect")
+	}
+	return lease, nil
 }
 
-// DialPacket 创建延迟选路的 UDP 会话，按每个数据报的目标复用相应出口。
+// DialPacket 创建按用户登记的 UDP 会话，目标用户热更新时会主动关闭旧会话。
 func (c *Client) DialPacket(tunnel.Tunnel) (tunnel.PacketConn, error) {
-	return newPacketConn(c), nil
+	snapshot, err := c.acquire()
+	if err != nil {
+		return nil, err
+	}
+	packet := newManagedPacketConn(snapshot, func(packet *packetConn) { c.mu.Lock(); delete(c.packets, packet); c.mu.Unlock(); c.release(snapshot) }, func(packet *packetConn, hash string) error {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.closed || !sameUserPolicy(snapshot, c.active, hash) {
+			return fmt.Errorf("user routing changed; reconnect")
+		}
+		c.packets[packet] = hash
+		return nil
+	})
+	return packet, nil
 }
 
-// Close 取消本模块会话并关闭自己创建的出口和原有默认出站。
+// Close 停止全部活动及历史快照，并关闭原默认出口。
 func (c *Client) Close() error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil
+	}
+	c.closed = true
+	snapshots := []*Client{c.active}
+	for snapshot := range c.retired {
+		snapshots = append(snapshots, snapshot)
+	}
+	connections := make([]*leasedConn, 0, len(c.connections))
+	for connection := range c.connections {
+		connections = append(connections, connection)
+	}
+	c.mu.Unlock()
+	for _, connection := range connections {
+		connection.Close()
+	}
+	c.rootCancel()
+	for _, snapshot := range snapshots {
+		snapshot.dispose()
+	}
+	if c.fallback.client != nil {
+		return c.fallback.client.Close()
+	}
+	return nil
+}
+
+// leasedConn 在 TCP 连接关闭后释放对应路由快照。
+type leasedConn struct {
+	// Conn 保留原连接元信息及所有标准网络方法。
+	tunnel.Conn
+	// once 确保重复关闭时只释放一次租约。
+	once sync.Once
+	// release 是拥有者提供的快照释放函数。
+	release func()
+}
+
+// Close 先关闭网络连接，再释放快照引用。
+func (c *leasedConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
+}
+
+// acquire 为新会话持有当前快照，避免热更新回收正在使用的出口。
+func (c *Client) acquire() (*Client, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, fmt.Errorf("user router closed")
+	}
+	snapshot := c.active
+	snapshot.leases++
+	return snapshot, nil
+}
+
+// release 在最后一个旧会话结束时回收旧出口，不保留无界历史配置。
+func (c *Client) release(snapshot *Client) {
+	c.mu.Lock()
+	snapshot.leases--
+	reclaim := c.retired[snapshot] && snapshot.leases == 0
+	if reclaim {
+		delete(c.retired, snapshot)
+	}
+	c.mu.Unlock()
+	if reclaim {
+		snapshot.dispose()
+	}
+}
+
+// dispose 只取消本快照创建的出口，不影响其他快照和默认出口。
+func (c *Client) dispose() {
 	c.cancel()
 	for _, client := range c.owned {
 		client.Close()
 	}
-	return c.fallback.client.Close()
+}
+
+// sameUserPolicy 比较一个认证用户的策略，未配置用户继续使用相同的默认出口。
+func sameUserPolicy(a, b *Client, hash string) bool {
+	x, y := a.users[hash], b.users[hash]
+	if x == nil || y == nil {
+		return x == nil && y == nil
+	}
+	return x.signature == y.signature
+}
+
+// Reload 原子切换配置并关闭策略发生变化的用户的旧连接，其他用户不受影响。
+func (c *Client) Reload(cfg *Config) error { return c.ReloadUser(cfg, "") }
+
+// ReloadUser 立即应用目标用户并关闭其所有旧连接；不会重启服务或关闭其他用户连接。
+func (c *Client) ReloadUser(cfg *Config, targetHash string) error {
+	next, err := compileClient(c.rootCtx, cfg, c.fallback.client)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		next.dispose()
+		return fmt.Errorf("user router closed")
+	}
+	previous := c.active
+	c.active = next
+	retained := previous.leases > 0
+	if retained {
+		c.retired[previous] = true
+	}
+	connections := []*leasedConn{}
+	packets := []*packetConn{}
+	for connection, hash := range c.connections {
+		if hash == targetHash || !sameUserPolicy(previous, next, hash) {
+			connections = append(connections, connection)
+		}
+	}
+	for packet, hash := range c.packets {
+		if hash == targetHash || !sameUserPolicy(previous, next, hash) {
+			packets = append(packets, packet)
+		}
+	}
+	c.mu.Unlock()
+	for _, connection := range connections {
+		connection.Close()
+	}
+	for _, packet := range packets {
+		packet.Close()
+	}
+	if !retained {
+		previous.dispose()
+	}
+	return nil
 }
