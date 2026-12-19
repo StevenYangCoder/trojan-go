@@ -320,3 +320,5 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags "full"
 ## Stargazers over time
 
 [![Stargazers over time](https://starchart.cc/p4gefau1t/trojan-go.svg)](https://starchart.cc/p4gefau1t/trojan-go)
+
+Tag 与版本统一使用 `v主版本.次版本.修订号.YYYYMMDDHHmmss`（UTC），详见[版本约定](docs/versioning.md)。

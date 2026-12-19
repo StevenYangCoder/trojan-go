@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 构建二开内核的 Linux 发行包，不执行发布或修改运行配置。
 set -euo pipefail
-version="${1:?用法: bash scripts/build-release.sh v0.1.0-user-routing.1}"
-[[ "$version" =~ ^v[0-9][A-Za-z0-9._-]*$ ]] || { echo '版本号格式无效' >&2; exit 1; }
+version="${1:?用法: bash scripts/build-release.sh v0.2.1.20260413125912}"
+build_date="$(python3 "$(dirname "$0")/validate-release-version.py" "$version")"
 cd "$(dirname "$0")/.."
 commit="$(git rev-parse HEAD)"
 output="$PWD/build/release"
@@ -17,6 +17,7 @@ for arch in amd64 arm64; do
         -o "$stage/trojan-go" .
     cp LICENSE "$stage/LICENSE"
     cp docs/content/advance/user-routing.md "$stage/USER_ROUTING.md"
+    cp docs/versioning.md "$stage/VERSIONING.md"
     cp example/server-user-routing.yaml "$stage/server-user-routing.yaml"
     python3 - "$stage" "$output/trojan-go-$package.zip" <<'PY'
 import pathlib,sys,zipfile
@@ -37,11 +38,15 @@ PY
 cat > "$output/RELEASE_NOTES.md" <<NOTES
 二开 trojan-go 用户出站与路由版本。
 
+版本：$version
+构建时间（UTC）：$build_date
 源码提交：$commit
 
 - Linux AMD64：trojan-go-linux-amd64.zip
 - Linux ARM64：trojan-go-linux-armv8.zip
 - 支持按用户隔离的 Clash 风格规则、SOCKS5 出站及 TCP/UDP 转发。
 - 解压后的 trojan-go 支持 -user-routing-capabilities，返回 user_routing=1。
+- 支持单用户路由热更新，关闭当前用户旧连接，其他用户不受影响。
+- -user-routing-reload-capabilities 返回 user_routing_reload=1。
 - SHA256SUMS 提供全部发行包的 SHA-256 校验值。
 NOTES
