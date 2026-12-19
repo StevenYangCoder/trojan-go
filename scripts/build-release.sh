@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # 构建二开内核的 Linux 发行包，不执行发布或修改运行配置。
 set -euo pipefail
-version="${1:?用法: bash scripts/build-release.sh v0.2.1.20260413125912}"
-build_date="$(python3 "$(dirname "$0")/validate-release-version.py" "$version")"
+version="${1:?用法: bash scripts/build-release.sh v0.2.0}"
+python3 "$(dirname "$0")/validate-release-version.py" "$version" >/dev/null
+build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 cd "$(dirname "$0")/.."
 commit="$(git rev-parse HEAD)"
 output="$PWD/build/release"
