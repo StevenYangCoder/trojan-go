@@ -28,6 +28,7 @@ with zipfile.ZipFile(sys.argv[2],'w',compression=zipfile.ZIP_DEFLATED) as archiv
 PY
     if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 && "$arch" == amd64 ]]; then
         [[ "$("$stage/trojan-go" -user-routing-capabilities)" == '{"user_routing":1}' ]]
+        [[ "$("$stage/trojan-go" -user-routing-outbound-capabilities)" == '{"user_routing_outbounds":1}' ]]
         "$stage/trojan-go" -version
     fi
 done
@@ -45,7 +46,7 @@ cat > "$output/RELEASE_NOTES.md" <<NOTES
 
 - Linux AMD64：trojan-go-linux-amd64.zip
 - Linux ARM64：trojan-go-linux-armv8.zip
-- 支持按用户隔离的 Clash 风格规则、SOCKS5 出站及 TCP/UDP 转发。
+- 支持按用户隔离的 Clash 风格规则、SOCKS5 / HTTP / HTTPS 出站及 SOCKS5 TCP/UDP 转发。
 - 解压后的 trojan-go 支持 -user-routing-capabilities，返回 user_routing=1。
 - 支持单用户路由热更新，关闭当前用户旧连接，其他用户不受影响。
 - -user-routing-reload-capabilities 返回 user_routing_reload=1。

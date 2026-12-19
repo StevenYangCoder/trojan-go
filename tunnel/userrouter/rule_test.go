@@ -143,7 +143,7 @@ func TestInvalidPoliciesFailClosed(t *testing.T) {
 		"bad CIDR":               {Password: "secret", Rules: []string{"IP-CIDR,2001:db8::/32,DIRECT", "MATCH,DIRECT"}},
 		"bad port":               {Password: "secret", Rules: []string{"DST-PORT,65536,DIRECT", "MATCH,DIRECT"}},
 		"unsupported option":     {Password: "secret", Rules: []string{"DOMAIN,example.com,DIRECT,no-resolve", "MATCH,DIRECT"}},
-		"unsupported proxy":      {Password: "secret", Proxies: []ProxyConfig{{Name: "exit", Type: "http", Server: "192.0.2.1", Port: 1080}}, Rules: []string{"MATCH,exit"}},
+		"unsupported proxy":      {Password: "secret", Proxies: []ProxyConfig{{Name: "exit", Type: "unknown", Server: "192.0.2.1", Port: 1080}}, Rules: []string{"MATCH,exit"}},
 		"reserved name":          {Password: "secret", Proxies: []ProxyConfig{{Name: "DIRECT", Type: "socks5", Server: "192.0.2.1", Port: 1080}}, Rules: []string{"MATCH,DIRECT"}},
 		"outbound without rules": {Password: "secret", Proxies: []ProxyConfig{{Name: "exit", Type: "socks5", Server: "192.0.2.1", Port: 1080}}},
 	}

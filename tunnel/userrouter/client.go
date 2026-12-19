@@ -166,11 +166,20 @@ func (c *Client) compilePolicy(ctx context.Context, user UserConfig, base freedo
 		if _, exists := policy.outbounds[proxy.Name]; exists {
 			return nil, fmt.Errorf("duplicate or reserved proxy name %q", proxy.Name)
 		}
-		if proxy.Type != "socks5" || proxy.Server == "" || proxy.Port < 1 || proxy.Port > 65535 {
-			return nil, fmt.Errorf("proxy %q requires type socks5, server and valid port", proxy.Name)
+		if (proxy.Type != "socks5" && proxy.Type != "http" && proxy.Type != "https") || proxy.Server == "" || strings.ContainsAny(proxy.Server, "/ \t\r\n") || proxy.Port < 1 || proxy.Port > 65535 {
+			return nil, fmt.Errorf("proxy %q requires socks5/http/https, server and valid port", proxy.Name)
 		}
 		if len(proxy.Username) > 255 || len(proxy.Password) > 255 || (proxy.Username == "" && proxy.Password != "") {
-			return nil, fmt.Errorf("proxy %q has invalid SOCKS5 credentials", proxy.Name)
+			return nil, fmt.Errorf("proxy %q has invalid proxy credentials", proxy.Name)
+		}
+		if proxy.Type != "socks5" {
+			if proxy.UDP {
+				return nil, fmt.Errorf("proxy %q: HTTP CONNECT does not support UDP", proxy.Name)
+			}
+			client := newHTTPClient(ctx, proxy)
+			c.owned = append(c.owned, client)
+			policy.outbounds[proxy.Name] = &outbound{client: client}
+			continue
 		}
 		proxyConfig := base
 		proxyConfig.ForwardProxy = freedom.ForwardProxyConfig{

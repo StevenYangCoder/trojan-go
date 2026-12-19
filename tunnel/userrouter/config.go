@@ -25,17 +25,17 @@ type UserConfig struct {
 	Password string `json:"password" yaml:"password"`
 	// Hash 绑定已有的 SHA224 用户哈希，与 Password 二选一。
 	Hash string `json:"hash" yaml:"hash"`
-	// Proxies 定义该用户独占的命名 SOCKS5 出口。
+	// Proxies 定义该用户独占的命名代理出口。
 	Proxies []ProxyConfig `json:"proxies" yaml:"proxies"`
 	// Rules 使用 Clash 风格规则，必须以 MATCH 兜底。
 	Rules []string `json:"rules" yaml:"rules"`
 }
 
-// ProxyConfig 对应本期支持的 Clash SOCKS5 节点字段。
+// ProxyConfig 对应支持的代理节点字段。
 type ProxyConfig struct {
 	// Name 是规则引用的用户内唯一名称。
 	Name string `json:"name" yaml:"name"`
-	// Type 当前仅接受 socks5。
+	// Type 接受 socks5、http 或 https，自动识别由管理端完成。
 	Type string `json:"type" yaml:"type"`
 	// Server 是落地代理的域名或 IP。
 	Server string `json:"server" yaml:"server"`
@@ -49,7 +49,7 @@ type ProxyConfig struct {
 	UDP bool `json:"udp" yaml:"udp"`
 }
 
-// UnmarshalJSON 拒绝未支持的节点选项，避免将 TLS 等配置静默当作普通 SOCKS5。
+// UnmarshalJSON 拒绝未支持的节点选项，避免将不支持的配置静默忽略。
 func (p *ProxyConfig) UnmarshalJSON(data []byte) error {
 	type plain ProxyConfig
 	decoder := json.NewDecoder(bytes.NewReader(data))
