@@ -321,4 +321,6 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags "full"
 
 [![Stargazers over time](https://starchart.cc/p4gefau1t/trojan-go.svg)](https://starchart.cc/p4gefau1t/trojan-go)
 
-Tag 与版本统一使用 `v主版本.次版本.修订号`（例如 `v0.2.0`），详见[版本约定](docs/versioning.md)。
+正式 Tag 与版本使用 `v主版本.次版本.修订号`，dev 仅使用独立预发布标签，详见[版本约定](docs/versioning.md)。
+
+后续开发、修复、合入和发版遵循[项目 Gitflow 技能](.agents/skills/project-gitflow/SKILL.md)。

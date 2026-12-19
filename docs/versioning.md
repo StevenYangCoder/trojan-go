@@ -1,26 +1,19 @@
 # Tag 和版本号约定
 
-`trojan-web` 与二开的 `trojan-go` 后续统一使用三段版本号：
+分支来源、rebase、压缩单提交、修复分支命名与发布流程统一见[项目 Gitflow 技能](../.agents/skills/project-gitflow/SKILL.md)。两个项目均按此约定执行。
 
-```text
-v主版本.次版本.修订号
-```
+| 来源 | Tag 示例 | GitHub Release |
+| --- | --- | --- |
+| main | `v1.2.3` | 正式版，`prerelease=false` |
+| dev | `v1.3.0-dev.1` | 仅预发布，`prerelease=true`，不设为正式 Latest |
+| feature / fix | 禁止创建发行 Tag | 禁止发布 |
 
-例如 `v0.2.0`、`v1.2.3`、`v10.23.16`。三段均为非负整数，不带多余前导零，不追加构建时间、`user-routing`、`dev` 等后缀。构建时间单独记录在发行说明和程序构建信息中。
+正式版保持 `v主版本.次版本.修订号`，三段为非负整数且不带多余前导零，不追加构建时间。构建时间单独记录。dev 使用独立预发布标签，避免占用正式版 Tag；正式版与预发布版都要求 Tag、Release 名称、制品内版本一致。
 
-Tag、GitHub Release 名称、制品内程序版本必须完全一致。修复问题递增修订号（如 `v0.2.0` → `v0.2.1`），新增兼容功能递增次版本，重大不兼容变更递增主版本。已发布版本不覆盖、不移动 Tag；变更后的制品使用新版本号。
+修复递增修订号，兼容功能递增次版本，重大不兼容变更递增主版本。已发布 Tag 不覆盖、不移动。每次 dev 或正式修复进入 main，必须在更新后的 main 提交创建新的正式 Tag。
 
-在待发布提交上创建并推送 Tag：
+当前 `scripts/validate-release-version.py` 仍仅接受正式三段版本，现有 Tag 发布工作流仍一律创建正式 Release。按新约定发布 dev 预发布版前，必须先适配并验证版本校验器、CI 分支/发布类型门禁，以及正式安装入口对预发布版的选择策略；本次技能落地不代表这些自动化已修改。
 
-```bash
-version=v1.0.0
-python3 scripts/validate-release-version.py "$version"
-git tag "$version"
-git push origin "$version"
-```
+本地构建使用同一版本参数，例如 `bash scripts/build-release.sh v1.2.3`。两个项目独立编号和发布，正式管理端与二开内核必须验证版本兼容性。
 
-本地构建使用同一版本：`bash scripts/build-release.sh "$version"`。构建脚本会拒绝不符合三段格式的版本。两个项目独立发布、独立编号。历史 Tag 保留用于追溯，安装脚本继续支持显式指定历史版本。
-
-`trojan-web/install.sh` 自动更新时，在具有所需制品及 `SHA256SUMS` 的非草稿 Release 中按 `published_at` 降序选择，缺失时参考 `created_at`，不依赖 API 返回顺序或版本字符串字典序。显式指定 `--version` / `--core-version` 则使用指定版本。
-
-正式发行从 `main` 分支创建 Tag，使用正式 GitHub Release，不标记为预发布。发布前将开发提交 rebase 到最新 `main` 并快进合入；发布说明、Tag 和程序版本均使用同一个版本号。`v1.0.0` 是二开项目的首个正式版，包含此前已验证的用户路由、代理出站和热更新能力。
+历史 Tag 保留用于追溯。`v1.0.0` 及此前版本的历史合入方式不追溯改写；本技能从后续开发开始执行。
