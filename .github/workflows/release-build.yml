@@ -1,37 +1,47 @@
+name: Release binaries
 on:
   push:
-    tags:
-      - "v*.*.*"
-name: release-build
+    tags: ['v*']
+permissions:
+  contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - name: Install Go
-        uses: actions/setup-go@v2
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
-          go-version: ^1.17.1
-
-      - name: Checkout code
-        uses: actions/checkout@v2
-
-      - name: Checkout tag
-        run: |
-          git fetch --depth=1 origin +refs/tags/*:refs/tags/*
-          tag_name="${GITHUB_REF##*/}"
-          echo Tag $tag_name
-          git checkout $tag_name
-          echo "TAG_NAME=${tag_name}" >> $GITHUB_ENV
-
-      - name: Build
-        run: |
-          make release -j$(nproc)
-
-      - name: Release
-        uses: svenstaro/upload-release-action@v2
+          go-version: '1.26.3'
+          cache: true
+      - name: Verify user routing
+        run: go test ./tunnel/userrouter ./tunnel/freedom ./tunnel/trojan ./tunnel/simplesocks ./proxy/...
+      - name: Build release packages
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: bash scripts/build-release.sh "$RELEASE_VERSION"
+      - uses: actions/upload-artifact@v4
         with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          tag: ${{ env.TAG_NAME }}
-          file: ./trojan-go-*.zip
-          file_glob: true
-          prerelease: true
+          name: core-release
+          path: |
+            build/release/*.zip
+            build/release/SHA256SUMS
+            build/release/RELEASE_NOTES.md
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-release
+          path: release
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_VERSION" release/*.zip release/SHA256SUMS \
+            --verify-tag --prerelease --title "$RELEASE_VERSION" --notes-file release/RELEASE_NOTES.md
