@@ -14,23 +14,38 @@ import (
 	"github.com/p4gefau1t/trojan-go/tunnel/tls"
 	"github.com/p4gefau1t/trojan-go/tunnel/transport"
 	"github.com/p4gefau1t/trojan-go/tunnel/trojan"
+	"github.com/p4gefau1t/trojan-go/tunnel/userrouter"
 	"github.com/p4gefau1t/trojan-go/tunnel/websocket"
 )
 
 const Name = "SERVER"
 
+// init 注册服务端代理工厂，按配置组装入站协议树和用户出站路由。
 func init() {
 	proxy.RegisterProxyCreator(Name, func(ctx context.Context) (*proxy.Proxy, error) {
 		cfg := config.FromContext(ctx, Name).(*client.Config)
 		ctx, cancel := context.WithCancel(ctx)
-		transportServer, err := transport.NewServer(ctx, nil)
+		// 先校验出站和用户规则，再创建入站监听，避免配置错误残留监听端口。
+		clientStack := []string{freedom.Name}
+		if cfg.Router.Enabled {
+			clientStack = []string{freedom.Name, router.Name}
+		}
+		clientList, err := proxy.CreateClientStack(ctx, clientStack)
 		if err != nil {
 			cancel()
 			return nil, err
 		}
-		clientStack := []string{freedom.Name}
-		if cfg.Router.Enabled {
-			clientStack = []string{freedom.Name, router.Name}
+		routedClient, err := userrouter.NewClient(ctx, clientList)
+		if err != nil {
+			clientList.Close()
+			cancel()
+			return nil, err
+		}
+		transportServer, err := transport.NewServer(ctx, nil)
+		if err != nil {
+			routedClient.Close()
+			cancel()
+			return nil, err
 		}
 
 		root := &proxy.Node{
@@ -60,11 +75,6 @@ func init() {
 		wsSubTree.BuildNext(trojan.Name).IsEndpoint = true
 
 		serverList := proxy.FindAllEndpoints(root)
-		clientList, err := proxy.CreateClientStack(ctx, clientStack)
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-		return proxy.NewProxy(ctx, cancel, serverList, clientList), nil
+		return proxy.NewProxy(ctx, cancel, serverList, routedClient), nil
 	})
 }

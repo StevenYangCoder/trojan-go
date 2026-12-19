@@ -26,6 +26,12 @@ type ConnDialer interface {
 	DialConn(*Address, Tunnel) (Conn, error)
 }
 
+// MetadataDialer 允许出站根据服务端认证身份和目标地址共同选择连接。
+type MetadataDialer interface {
+	// DialConnWithMetadata 使用内部认证身份和目标元信息建立连接。
+	DialConnWithMetadata(*Metadata) (Conn, error)
+}
+
 // PacketDialer creates UDP packet stream from the tunnel
 type PacketDialer interface {
 	DialPacket(Tunnel) (PacketConn, error)

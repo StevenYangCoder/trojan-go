@@ -62,6 +62,7 @@ func (c *InboundConn) Close() error {
 	return c.Conn.Close()
 }
 
+// Auth 验证 Trojan 用户并将可信身份附加到内部请求元信息。
 func (c *InboundConn) Auth() error {
 	userHash := [56]byte{}
 	n, err := c.Conn.Read(userHash[:])
@@ -93,7 +94,8 @@ func (c *InboundConn) Auth() error {
 		return err
 	}
 
-	c.metadata = &tunnel.Metadata{}
+	// 将可信身份保存在内部元信息中，避免接受客户端提供的路由用户标识。
+	c.metadata = &tunnel.Metadata{UserHash: c.hash}
 	if err := c.metadata.ReadFrom(c.Conn); err != nil {
 		return err
 	}

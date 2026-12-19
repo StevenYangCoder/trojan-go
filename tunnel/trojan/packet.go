@@ -51,6 +51,7 @@ func (c *PacketConn) WriteWithMetadata(payload []byte, metadata *tunnel.Metadata
 	return len(payload), err
 }
 
+// ReadWithMetadata 解析数据报目标并继承承载连接的内部认证身份。
 func (c *PacketConn) ReadWithMetadata(payload []byte) (int, *tunnel.Metadata, error) {
 	addr := &tunnel.Address{
 		NetworkType: "udp",
@@ -79,7 +80,13 @@ func (c *PacketConn) ReadWithMetadata(payload []byte) (int, *tunnel.Metadata, er
 	}
 
 	log.Debug("udp packet from", c.RemoteAddr(), "metadata", addr.String(), "size", length)
+	// UDP 包头不携带用户身份，沿用已认证连接的内部元信息。
+	userHash := ""
+	if metadata := c.Conn.Metadata(); metadata != nil {
+		userHash = metadata.UserHash
+	}
 	return length, &tunnel.Metadata{
-		Address: addr,
+		Address:  addr,
+		UserHash: userHash,
 	}, nil
 }

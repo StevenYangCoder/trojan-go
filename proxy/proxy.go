@@ -44,6 +44,7 @@ func (p *Proxy) Close() error {
 	return nil
 }
 
+// relayConnLoop 将入站连接转发到出站，并在需要时传递内部认证身份。
 func (p *Proxy) relayConnLoop() {
 	for _, source := range p.sources {
 		go func(source tunnel.Server) {
@@ -61,7 +62,14 @@ func (p *Proxy) relayConnLoop() {
 				}
 				go func(inbound tunnel.Conn) {
 					defer inbound.Close()
-					outbound, err := p.sink.DialConn(inbound.Metadata().Address, nil)
+					// 支持用户路由的出站接收完整元信息，其余出站保持原有调用方式。
+					var outbound tunnel.Conn
+					var err error
+					if dialer, ok := p.sink.(tunnel.MetadataDialer); ok {
+						outbound, err = dialer.DialConnWithMetadata(inbound.Metadata())
+					} else {
+						outbound, err = p.sink.DialConn(inbound.Metadata().Address, nil)
+					}
 					if err != nil {
 						log.Error(common.NewError("proxy failed to dial connection").Base(err))
 						return

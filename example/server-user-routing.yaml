@@ -1,0 +1,40 @@
+run-type: server
+local-addr: 0.0.0.0
+local-port: 443
+remote-addr: 127.0.0.1
+remote-port: 80
+password:
+  - replace-alice-password
+  - replace-bob-password
+ssl:
+  cert: server.crt
+  key: server.key
+
+# 用户路由只用于服务端；外层为本项目扩展，proxies 和 rules 使用 Clash 风格子集。
+user-routing:
+  alice:
+    # 绑定上面已启用的 Trojan 密码，也可以改用 hash 字段绑定认证哈希。
+    password: replace-alice-password
+    proxies:
+      - name: jp
+        type: socks5
+        server: 192.0.2.10
+        port: 1080
+        username: replace-upstream-user
+        password: replace-upstream-password
+        udp: true
+      - name: us
+        type: socks5
+        server: 192.0.2.20
+        port: 1080
+        udp: true
+    rules:
+      - DOMAIN,api.example.com,us
+      - DOMAIN-SUFFIX,example.com,jp
+      - IP-CIDR,203.0.113.0/24,us,no-resolve
+      - DST-PORT,25,REJECT
+      - NETWORK,udp,jp
+      - MATCH,jp
+  bob:
+    # 未配置落地和规则时直接访问目标，不向目标发送路由用户标识。
+    password: replace-bob-password

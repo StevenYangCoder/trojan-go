@@ -16,6 +16,8 @@ type Command byte
 type Metadata struct {
 	Command
 	*Address
+	// UserHash 保存服务端认证得到的用户标识，仅在进程内传递，不参与协议序列化。
+	UserHash string `json:"-" yaml:"-"`
 }
 
 func (r *Metadata) ReadFrom(rr io.Reader) error {

@@ -24,6 +24,7 @@ func (s *Server) Close() error {
 	return s.underlay.Close()
 }
 
+// acceptLoop 解析子连接请求并保留外层连接的可信用户身份。
 func (s *Server) acceptLoop() {
 	for {
 		conn, err := s.underlay.AcceptConn(&Tunnel{})
@@ -41,6 +42,10 @@ func (s *Server) acceptLoop() {
 			log.Error(common.NewError("simplesocks server faield to read header").Base(err))
 			conn.Close()
 			continue
+		}
+		// Mux 子连接继承外层 Trojan 连接的认证身份，不改变 SimpleSocks 报文。
+		if parent := conn.Metadata(); parent != nil {
+			metadata.UserHash = parent.UserHash
 		}
 		switch metadata.Command {
 		case Connect:

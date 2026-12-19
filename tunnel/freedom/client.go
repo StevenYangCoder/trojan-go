@@ -3,8 +3,8 @@ package freedom
 import (
 	"context"
 	"net"
+	"time"
 
-	"github.com/txthinking/socks5"
 	"golang.org/x/net/proxy"
 
 	"github.com/p4gefau1t/trojan-go/common"
@@ -24,8 +24,9 @@ type Client struct {
 	password     string
 }
 
+// DialConn 直连目标或通过配置的 SOCKS5 出口建立连接。
 func (c *Client) DialConn(addr *tunnel.Address, _ tunnel.Tunnel) (tunnel.Conn, error) {
-	// forward proxy
+	// 上游握手使用有限超时，并响应代理实例的关闭。
 	if c.forwardProxy {
 		var auth *proxy.Auth
 		if c.username != "" {
@@ -34,11 +35,13 @@ func (c *Client) DialConn(addr *tunnel.Address, _ tunnel.Tunnel) (tunnel.Conn, e
 				Password: c.password,
 			}
 		}
-		dialer, err := proxy.SOCKS5("tcp", c.proxyAddr.String(), auth, proxy.Direct)
+		dialer, err := proxy.SOCKS5("tcp", c.proxyAddr.String(), auth, &net.Dialer{})
 		if err != nil {
 			return nil, common.NewError("freedom failed to init socks dialer")
 		}
-		conn, err := dialer.Dial("tcp", addr.String())
+		ctx, cancel := context.WithTimeout(c.ctx, 10*time.Second)
+		defer cancel()
+		conn, err := dialer.(proxy.ContextDialer).DialContext(ctx, "tcp", addr.String())
 		if err != nil {
 			return nil, common.NewError("freedom failed to dial target address via socks proxy " + addr.String()).Base(err)
 		}
@@ -63,33 +66,10 @@ func (c *Client) DialConn(addr *tunnel.Address, _ tunnel.Tunnel) (tunnel.Conn, e
 	}, nil
 }
 
+// DialPacket 创建直连 UDP socket 或具有独立控制连接的 SOCKS5 UDP 关联。
 func (c *Client) DialPacket(tunnel.Tunnel) (tunnel.PacketConn, error) {
 	if c.forwardProxy {
-		socksClient, err := socks5.NewClient(c.proxyAddr.String(), c.username, c.password, 0, 0)
-		common.Must(err)
-		if err := socksClient.Negotiate(&net.TCPAddr{}); err != nil {
-			return nil, common.NewError("freedom failed to negotiate socks").Base(err)
-		}
-		a, addr, port, err := socks5.ParseAddress("1.1.1.1:53") // useless address
-		common.Must(err)
-		resp, err := socksClient.Request(socks5.NewRequest(socks5.CmdUDP, a, addr, port))
-		if err != nil {
-			return nil, common.NewError("freedom failed to dial udp to socks").Base(err)
-		}
-		// TODO fix hardcoded localhost
-		packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
-		if err != nil {
-			return nil, common.NewError("freedom failed to listen udp").Base(err)
-		}
-		socksAddr, err := net.ResolveUDPAddr("udp", resp.Address())
-		if err != nil {
-			return nil, common.NewError("freedom recv invalid socks bind addr").Base(err)
-		}
-		return &SocksPacketConn{
-			PacketConn:  packetConn,
-			socksAddr:   socksAddr,
-			socksClient: socksClient,
-		}, nil
+		return c.dialSocksPacket()
 	}
 	network := "udp"
 	if c.preferIPv4 {
