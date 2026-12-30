@@ -9,6 +9,19 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       prerelease: ${{ steps.policy.outputs.prerelease }}
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: traffic-ci-test-only
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 33306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,6 +35,10 @@ jobs:
           cache: true
       - name: Verify release policy
         run: python3 -m unittest discover -s tests -p test_release_policy.py -v
+      - name: Verify traffic statistics
+        env:
+          TRAFFIC_TEST_DSN: 'root:traffic-ci-test-only@tcp(127.0.0.1:33306)/'
+        run: go test -race ./internal/trafficstats ./statistic/... -timeout 120s
       - name: Verify user routing
         run: go test ./internal/proxydial ./tunnel/userrouter ./tunnel/freedom ./tunnel/trojan ./tunnel/simplesocks ./proxy/...
       - name: Build release packages

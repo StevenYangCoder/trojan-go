@@ -29,15 +29,19 @@ type User struct {
 	sendSpeed uint64
 	recvSpeed uint64
 
-	hash        string
-	ipTable     sync.Map
-	ipNum       int32
-	maxIPNum    int
-	limiterLock sync.RWMutex
-	sendLimiter *rate.Limiter
-	recvLimiter *rate.Limiter
-	ctx         context.Context
-	cancel      context.CancelFunc
+	// observer 在实际收发时接收字节增量，独立于累计计数重置。
+	observer func(int, int)
+	// observerLock 保护采集回调的安装和读取。
+	observerLock sync.RWMutex
+	hash         string
+	ipTable      sync.Map
+	ipNum        int32
+	maxIPNum     int
+	limiterLock  sync.RWMutex
+	sendLimiter  *rate.Limiter
+	recvLimiter  *rate.Limiter
+	ctx          context.Context
+	cancel       context.CancelFunc
 }
 
 func (u *User) Close() error {
@@ -87,6 +91,7 @@ func (u *User) GetIPLimit() int {
 	return u.maxIPNum
 }
 
+// AddTraffic 保留现有计数行为，同时将真实增量交给可选的分钟采集器。
 func (u *User) AddTraffic(sent, recv int) {
 	u.limiterLock.RLock()
 	defer u.limiterLock.RUnlock()
@@ -98,6 +103,12 @@ func (u *User) AddTraffic(sent, recv int) {
 	}
 	atomic.AddUint64(&u.sent, uint64(sent))
 	atomic.AddUint64(&u.recv, uint64(recv))
+	u.observerLock.RLock()
+	observer := u.observer
+	u.observerLock.RUnlock()
+	if observer != nil {
+		observer(sent, recv)
+	}
 }
 
 func (u *User) SetSpeedLimit(send, recv int) {
@@ -150,16 +161,18 @@ func (u *User) ResetTraffic() (uint64, uint64) {
 	return sent, recv
 }
 
+// speedUpdater 用原子读取保护数据库刷新时的并发计数重置。
 func (u *User) speedUpdater() {
 	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-u.ctx.Done():
 			return
 		case <-ticker.C:
 			sent, recv := u.GetTraffic()
-			atomic.StoreUint64(&u.sendSpeed, sent-u.lastSent)
-			atomic.StoreUint64(&u.recvSpeed, recv-u.lastRecv)
+			atomic.StoreUint64(&u.sendSpeed, sent-atomic.LoadUint64(&u.lastSent))
+			atomic.StoreUint64(&u.recvSpeed, recv-atomic.LoadUint64(&u.lastRecv))
 			atomic.StoreUint64(&u.lastSent, sent)
 			atomic.StoreUint64(&u.lastRecv, recv)
 		}
@@ -235,4 +248,11 @@ func NewAuthenticator(ctx context.Context) (statistic.Authenticator, error) {
 
 func init() {
 	statistic.RegisterAuthenticatorCreator(Name, NewAuthenticator)
+}
+
+// SetTrafficObserver 安装采集回调；已有连接持有同一用户对象，仍能继续记录。
+func (u *User) SetTrafficObserver(observer func(int, int)) {
+	u.observerLock.Lock()
+	u.observer = observer
+	u.observerLock.Unlock()
 }

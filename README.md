@@ -326,3 +326,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags "full"
 后续开发、修复、合入和发版遵循[项目 Gitflow 技能](.agents/skills/project-gitflow/SKILL.md)。
 
 所有 AI 在合入 dev/main 或打 Tag、发版前，必须按 [AGENTS.md](AGENTS.md) 报告本次方案并等待用户确认。
+
+## 分钟流量统计
+
+用户详情、小时/天预汇总归档、全局保存天数和升级说明见 [分钟流量统计](docs/traffic-statistics.md)。

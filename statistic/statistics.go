@@ -74,3 +74,19 @@ func NewAuthenticator(ctx context.Context, name string) (Authenticator, error) {
 	createdAuth[ctx] = auth
 	return auth, err
 }
+
+// CloseAuthenticators 只释放匹配当前代理的认证器，并在锁外完成最后刷新。
+func CloseAuthenticators(match func(context.Context) bool) {
+	var closing []Authenticator
+	createdAuthLock.Lock()
+	for ctx, auth := range createdAuth {
+		if match(ctx) {
+			closing = append(closing, auth)
+			delete(createdAuth, ctx)
+		}
+	}
+	createdAuthLock.Unlock()
+	for _, auth := range closing {
+		auth.Close()
+	}
+}

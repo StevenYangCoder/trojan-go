@@ -20,6 +20,7 @@ for arch in amd64 arm64; do
     cp docs/content/advance/user-routing.md "$stage/USER_ROUTING.md"
     cp docs/versioning.md "$stage/VERSIONING.md"
     cp CHANGELOG.md "$stage/CHANGELOG.md"
+    cp docs/traffic-statistics.md "$stage/TRAFFIC_STATISTICS.md"
     cp example/server-user-routing.yaml "$stage/server-user-routing.yaml"
     python3 - "$stage" "$output/trojan-go-$package.zip" <<'PY'
 import pathlib,sys,zipfile
@@ -30,6 +31,7 @@ PY
     if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 && "$arch" == amd64 ]]; then
         [[ "$("$stage/trojan-go" -user-routing-capabilities)" == '{"user_routing":1}' ]]
         [[ "$("$stage/trojan-go" -user-routing-outbound-capabilities)" == '{"user_routing_outbounds":1}' ]]
+        [[ "$("$stage/trojan-go" -traffic-statistics-capabilities)" == '{"traffic_statistics":1}' ]]
         "$stage/trojan-go" -version
     fi
 done
