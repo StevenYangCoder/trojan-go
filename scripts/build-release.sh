@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建二开内核的 Linux 发行包，不执行发布或修改运行配置。
+# 构建内核的 Linux 发行包，不执行发布或修改运行配置。
 set -euo pipefail
 version="${1:?用法: bash scripts/build-release.sh v0.2.0}"
 python3 "$(dirname "$0")/validate-release-version.py" "$version" >/dev/null
@@ -41,7 +41,7 @@ output=pathlib.Path(sys.argv[1])
 (output/'SHA256SUMS').write_text(''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n' for p in sorted(output.glob('trojan-go-*.zip'))))
 PY
 cat > "$output/RELEASE_NOTES.md" <<NOTES
-二开 trojan-go 用户出站与路由版本。
+trojan-go 用户出站与路由版本。
 
 版本：$version
 构建时间（UTC）：$build_date
